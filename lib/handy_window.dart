@@ -254,6 +254,11 @@ class _HandyWindowBorderPainter extends CustomPainter {
 
   static const Color _highlightColor = Color.fromRGBO(255, 255, 255, 0.07);
 
+  static final Paint _paint = Paint()
+    ..color = _highlightColor
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.0;
+
   final BorderRadius borderRadius;
 
   @override
@@ -263,56 +268,31 @@ class _HandyWindowBorderPainter extends CustomPainter {
     }
 
     const half = 0.5;
-    final left = half;
-    final right = size.width - half;
-    final bottom = size.height - half;
-    final bl = math.max(0.0, borderRadius.bottomLeft.x - half);
-    final br = math.max(0.0, borderRadius.bottomRight.x - half);
+    final hasTopCorners =
+        borderRadius.topLeft.x > 0 || borderRadius.topRight.x > 0;
 
-    final paint = Paint()
-      ..color = _highlightColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    if (borderRadius.topLeft.x > 0 || borderRadius.topRight.x > 0) {
-      final rrect = RRect.fromLTRBAndCorners(
-        left,
-        half,
-        right,
-        bottom,
-        topLeft: Radius.circular(math.max(0.0, borderRadius.topLeft.x - half)),
-        topRight: Radius.circular(
-          math.max(0.0, borderRadius.topRight.x - half),
-        ),
-        bottomLeft: Radius.circular(bl),
-        bottomRight: Radius.circular(br),
-      );
-      canvas.drawRRect(rrect, paint);
-      return;
-    }
-
-    // Native HdyHeaderBar is above FlView and already draws the top edge
-    // highlight; continue the 1px stroke seamlessly along left, bottom, right.
-    final path = Path()
-      ..moveTo(left, 0)
-      ..lineTo(left, bottom - bl);
-    if (bl > 0) {
-      path.arcToPoint(
-        Offset(left + bl, bottom),
-        radius: Radius.circular(bl),
-        clockwise: false,
-      );
-    }
-    path.lineTo(right - br, bottom);
-    if (br > 0) {
-      path.arcToPoint(
-        Offset(right, bottom - br),
-        radius: Radius.circular(br),
-        clockwise: false,
-      );
-    }
-    path.lineTo(right, 0);
-    canvas.drawPath(path, paint);
+    // When a native HdyHeaderBar is above FlView (no top corners), extend the
+    // RRect 1px above y = 0 so the top stroke is clipped out by the enclosing
+    // ClipRRect while still using drawRRect (Impeller's analytic RRect SDF).
+    final rrect = RRect.fromLTRBAndCorners(
+      half,
+      hasTopCorners ? half : -1.0,
+      size.width - half,
+      size.height - half,
+      topLeft: hasTopCorners
+          ? Radius.circular(math.max(0.0, borderRadius.topLeft.x - half))
+          : Radius.zero,
+      topRight: hasTopCorners
+          ? Radius.circular(math.max(0.0, borderRadius.topRight.x - half))
+          : Radius.zero,
+      bottomLeft: Radius.circular(
+        math.max(0.0, borderRadius.bottomLeft.x - half),
+      ),
+      bottomRight: Radius.circular(
+        math.max(0.0, borderRadius.bottomRight.x - half),
+      ),
+    );
+    canvas.drawRRect(rrect, _paint);
   }
 
   @override
