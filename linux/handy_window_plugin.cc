@@ -4,9 +4,13 @@
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 #include <handy.h>
 
 #include <functional>
+#include <unordered_map>
 
 #include "handy_settings.h"
 
@@ -206,13 +210,255 @@ static void load_css(HandySettings* settings) {
   }
 }
 
-static void setup_handy_window(FlView* view) {
+static gboolean is_wayland_display(GtkWidget* widget) {
+#ifdef GDK_WINDOWING_WAYLAND
+  GdkDisplay* display = gtk_widget_get_display(widget);
+  return display != nullptr && GDK_IS_WAYLAND_DISPLAY(display);
+#else
+  (void)widget;
+  return FALSE;
+#endif
+}
+
+static bool border_radius_equals(const HandyWindowBorderRadius& a,
+                                 const HandyWindowBorderRadius& b) {
+  return a.top_left == b.top_left && a.top_right == b.top_right &&
+         a.bottom_left == b.bottom_left && a.bottom_right == b.bottom_right;
+}
+
+static GMutex g_radii_mutex;
+static std::unordered_map<int64_t, HandyWindowBorderRadius> g_view_radii;
+
+struct HandyWindowData {
+  GtkWidget* window = nullptr;
+  GtkWidget* header_bar = nullptr;
+  int64_t view_id = 0;
+  FlMethodChannel* channel = nullptr;
+  HandyWindowBorderRadius radii = {0.0, 0.0, 0.0, 0.0};
+  bool initialized = false;
+
+  gulong window_state_handler = 0;
+  gulong style_updated_handler = 0;
+  gulong decorated_handler = 0;
+  gulong window_destroy_handler = 0;
+  gulong header_bar_visible_handler = 0;
+};
+
+static HandyWindowBorderRadius compute_border_radius(GtkWidget* window,
+                                                     GtkWidget* header_bar) {
+  HandyWindowBorderRadius zero = {0.0, 0.0, 0.0, 0.0};
+
+  if (window == nullptr || !is_wayland_display(window) || !use_csd(window)) {
+    return zero;
+  }
+
+  GtkWindow* gtk_window = GTK_WINDOW(window);
+  GtkStyleContext* context = gtk_widget_get_style_context(window);
+  if (!gtk_window_get_decorated(gtk_window) ||
+      gtk_window_is_maximized(gtk_window) ||
+      gtk_style_context_has_class(context, "solid-csd")) {
+    return zero;
+  }
+
+  GdkWindow* gdk_window = gtk_widget_get_window(window);
+  if (gdk_window != nullptr) {
+    GdkWindowState unrounded_states = static_cast<GdkWindowState>(
+        GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN |
+        GDK_WINDOW_STATE_TILED
+#if GTK_CHECK_VERSION(3, 22, 23)
+        | GDK_WINDOW_STATE_TOP_TILED | GDK_WINDOW_STATE_RIGHT_TILED |
+        GDK_WINDOW_STATE_BOTTOM_TILED | GDK_WINDOW_STATE_LEFT_TILED
+#endif
+    );
+    if (gdk_window_get_state(gdk_window) & unrounded_states) {
+      return zero;
+    }
+  }
+
+  gint radius = 0;
+  gtk_style_context_get(context, gtk_style_context_get_state(context),
+                        GTK_STYLE_PROPERTY_BORDER_RADIUS, &radius, nullptr);
+  if (radius <= 0) {
+    return zero;
+  }
+
+  bool has_header_bar =
+      header_bar != nullptr && gtk_widget_get_visible(header_bar);
+  double bottom = static_cast<double>(radius);
+  double top = has_header_bar ? 0.0 : bottom;
+  return {top, top, bottom, bottom};
+}
+
+static FlValue* border_radius_to_fl_value(
+    int64_t view_id, const HandyWindowBorderRadius& radii) {
+  FlValue* map = fl_value_new_map();
+  fl_value_set_string_take(map, "viewId", fl_value_new_int(view_id));
+  fl_value_set_string_take(map, "topLeft", fl_value_new_float(radii.top_left));
+  fl_value_set_string_take(map, "topRight",
+                           fl_value_new_float(radii.top_right));
+  fl_value_set_string_take(map, "bottomLeft",
+                           fl_value_new_float(radii.bottom_left));
+  fl_value_set_string_take(map, "bottomRight",
+                           fl_value_new_float(radii.bottom_right));
+  return map;
+}
+
+static void update_border_radius(HandyWindowData* data, bool notify) {
+  if (data == nullptr || data->window == nullptr) {
+    return;
+  }
+
+  HandyWindowBorderRadius radii =
+      compute_border_radius(data->window, data->header_bar);
+
+  if (data->initialized && border_radius_equals(data->radii, radii)) {
+    return;
+  }
+
+  data->radii = radii;
+  data->initialized = true;
+
+  g_mutex_lock(&g_radii_mutex);
+  g_view_radii[data->view_id] = radii;
+  g_mutex_unlock(&g_radii_mutex);
+
+  if (notify && data->channel != nullptr) {
+    g_autoptr(FlValue) args = border_radius_to_fl_value(data->view_id, radii);
+    fl_method_channel_invoke_method(data->channel, "borderRadiusChanged", args,
+                                    nullptr, nullptr, nullptr);
+  }
+}
+
+static gboolean on_window_state_event(GtkWidget*, GdkEventWindowState*,
+                                      gpointer user_data) {
+  update_border_radius(static_cast<HandyWindowData*>(user_data), true);
+  return GDK_EVENT_PROPAGATE;
+}
+
+static void on_window_style_updated(GtkWidget*, gpointer user_data) {
+  update_border_radius(static_cast<HandyWindowData*>(user_data), true);
+}
+
+static void on_window_decorated_notify(GObject*, GParamSpec*,
+                                       gpointer user_data) {
+  update_border_radius(static_cast<HandyWindowData*>(user_data), true);
+}
+
+static void on_header_bar_visible_notify(GObject*, GParamSpec*,
+                                         gpointer user_data) {
+  update_border_radius(static_cast<HandyWindowData*>(user_data), true);
+}
+
+static void disconnect_window_signals(HandyWindowData* data) {
+  if (data->header_bar != nullptr) {
+    if (data->header_bar_visible_handler != 0) {
+      g_signal_handler_disconnect(data->header_bar,
+                                  data->header_bar_visible_handler);
+      data->header_bar_visible_handler = 0;
+    }
+    data->header_bar = nullptr;
+  }
+  if (data->window != nullptr) {
+    if (data->window_state_handler != 0) {
+      g_signal_handler_disconnect(data->window, data->window_state_handler);
+      data->window_state_handler = 0;
+    }
+    if (data->style_updated_handler != 0) {
+      g_signal_handler_disconnect(data->window, data->style_updated_handler);
+      data->style_updated_handler = 0;
+    }
+    if (data->decorated_handler != 0) {
+      g_signal_handler_disconnect(data->window, data->decorated_handler);
+      data->decorated_handler = 0;
+    }
+    if (data->window_destroy_handler != 0) {
+      g_signal_handler_disconnect(data->window, data->window_destroy_handler);
+      data->window_destroy_handler = 0;
+    }
+    data->window = nullptr;
+  }
+}
+
+static void on_window_destroy(GtkWidget*, gpointer user_data) {
+  HandyWindowData* data = static_cast<HandyWindowData*>(user_data);
+  disconnect_window_signals(data);
+}
+
+static void handy_window_data_free(gpointer ptr) {
+  HandyWindowData* data = static_cast<HandyWindowData*>(ptr);
+  disconnect_window_signals(data);
+  g_mutex_lock(&g_radii_mutex);
+  g_view_radii.erase(data->view_id);
+  g_mutex_unlock(&g_radii_mutex);
+  g_clear_object(&data->channel);
+  delete data;
+}
+
+static void method_call_cb(FlMethodChannel*, FlMethodCall* method_call,
+                           gpointer user_data) {
+  HandyWindowData* data = static_cast<HandyWindowData*>(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (g_strcmp0(method, "getBorderRadius") == 0) {
+    update_border_radius(data, false);
+    g_autoptr(FlValue) result =
+        border_radius_to_fl_value(data->view_id, data->radii);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+
+  fl_method_call_respond(method_call, response, nullptr);
+}
+
+static void setup_border_radius_tracking(GtkWidget* window, FlView* view,
+                                         GtkWidget* header_bar,
+                                         FlPluginRegistrar* registrar) {
+  auto* data = new HandyWindowData();
+  data->window = window;
+  data->header_bar = header_bar;
+  data->view_id = fl_view_get_id(view);
+
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  data->channel = fl_method_channel_new(
+      fl_plugin_registrar_get_messenger(registrar), "handy_window",
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(data->channel, method_call_cb, data,
+                                            nullptr);
+
+  if (is_wayland_display(window)) {
+    data->window_state_handler = g_signal_connect_after(
+        window, "window-state-event", G_CALLBACK(on_window_state_event), data);
+    data->style_updated_handler = g_signal_connect_after(
+        window, "style-updated", G_CALLBACK(on_window_style_updated), data);
+    data->decorated_handler = g_signal_connect_after(
+        window, "notify::decorated", G_CALLBACK(on_window_decorated_notify),
+        data);
+    data->window_destroy_handler = g_signal_connect(
+        window, "destroy", G_CALLBACK(on_window_destroy), data);
+    if (header_bar != nullptr) {
+      data->header_bar_visible_handler = g_signal_connect_after(
+          header_bar, "notify::visible",
+          G_CALLBACK(on_header_bar_visible_notify), data);
+    }
+  }
+
+  // Pre-populate the FFI cache synchronously before frame 1.
+  update_border_radius(data, false);
+
+  g_object_set_data_full(G_OBJECT(view), "handy_window_data", data,
+                         handy_window_data_free);
+}
+
+static void setup_handy_window(FlView* view, FlPluginRegistrar* registrar) {
   GtkWidget* window = gtk_widget_get_toplevel(GTK_WIDGET(view));
 
   if (!use_csd(window)) {
     return;
   }
 
+  GtkWidget* header_bar = nullptr;
 #ifndef USE_LIBHANDY
   if (!sanity_check_window(window) || !sanity_check_view(view)) {
     g_warning(
@@ -222,7 +468,6 @@ static void setup_handy_window(FlView* view) {
   }
 
   // titlebar
-  GtkWidget* header_bar = nullptr;
   GtkWidget* titlebar = gtk_window_get_titlebar(GTK_WINDOW(window));
   const gchar* title = gtk_window_get_title(GTK_WINDOW(window));
   if (GTK_IS_HEADER_BAR(titlebar)) {
@@ -280,12 +525,25 @@ static void setup_handy_window(FlView* view) {
   }
   gtk_box_pack_end(GTK_BOX(box), GTK_WIDGET(view), true, true, 0);
 
+  if (is_wayland_display(window)) {
+    // Avoid painting an opaque black GTK background behind the Wayland
+    // subsurface (which would cause a dark fringe at anti-aliased corners and
+    // extra Cairo fill work).
+    GdkRGBA transparent = {0.0, 0.0, 0.0, 0.0};
+    fl_view_set_background_color(view, &transparent);
+  }
+
   gtk_widget_show(window);
   gtk_widget_show(box);
   if (header_bar != nullptr) {
     gtk_widget_show(header_bar);
   }
   gtk_widget_show(GTK_WIDGET(view));
+#else
+  if (is_wayland_display(window)) {
+    GdkRGBA transparent = {0.0, 0.0, 0.0, 0.0};
+    fl_view_set_background_color(view, &transparent);
+  }
 #endif  // USE_LIBHANDY
 
   // css
@@ -293,12 +551,28 @@ static void setup_handy_window(FlView* view) {
   load_css(settings);
   g_signal_connect_object(settings, "changed", G_CALLBACK(load_css), settings,
                           G_CONNECT_SWAPPED);
+
+  setup_border_radius_tracking(window, view, header_bar, registrar);
 }
 
 void handy_window_plugin_register_with_registrar(FlPluginRegistrar* registrar) {
   FlView* view = fl_plugin_registrar_get_view(registrar);
-  setup_handy_window(view);
+  setup_handy_window(view, registrar);
+}
+
+HandyWindowBorderRadius handy_window_get_border_radius(int64_t view_id) {
+  g_mutex_lock(&g_radii_mutex);
+  auto it = g_view_radii.find(view_id);
+  HandyWindowBorderRadius result =
+      (it != g_view_radii.end()) ? it->second
+                                 : HandyWindowBorderRadius{0.0, 0.0, 0.0, 0.0};
+  g_mutex_unlock(&g_radii_mutex);
+  return result;
 }
 #else
 void handy_window_plugin_register_with_registrar(FlPluginRegistrar*) {}
+
+HandyWindowBorderRadius handy_window_get_border_radius(int64_t) {
+  return {0.0, 0.0, 0.0, 0.0};
+}
 #endif
