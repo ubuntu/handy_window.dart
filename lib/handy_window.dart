@@ -31,7 +31,8 @@
 /// register plugins before showing the Flutter view. See README.md for details.
 library;
 
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -237,7 +238,85 @@ class _HandyWindowState extends State<HandyWindow> {
     return ClipRRect(
       borderRadius: _borderRadius,
       clipBehavior: Clip.antiAlias,
-      child: widget.child,
+      child: CustomPaint(
+        foregroundPainter: _HandyWindowBorderPainter(_borderRadius),
+        child: widget.child,
+      ),
     );
+  }
+}
+
+/// Paints the 1px inset highlight border matching GTK's `decoration-overlay`
+/// (`inset 0 0 0 1px rgba(255, 255, 255, 0.07)` in `handy-window*.css`) on top
+/// of Flutter content inside the rounded clip.
+class _HandyWindowBorderPainter extends CustomPainter {
+  const _HandyWindowBorderPainter(this.borderRadius);
+
+  static const Color _highlightColor = Color.fromRGBO(255, 255, 255, 0.07);
+
+  final BorderRadius borderRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 1.0 || size.height < 1.0) {
+      return;
+    }
+
+    const half = 0.5;
+    final left = half;
+    final right = size.width - half;
+    final bottom = size.height - half;
+    final bl = math.max(0.0, borderRadius.bottomLeft.x - half);
+    final br = math.max(0.0, borderRadius.bottomRight.x - half);
+
+    final paint = Paint()
+      ..color = _highlightColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    if (borderRadius.topLeft.x > 0 || borderRadius.topRight.x > 0) {
+      final rrect = RRect.fromLTRBAndCorners(
+        left,
+        half,
+        right,
+        bottom,
+        topLeft: Radius.circular(math.max(0.0, borderRadius.topLeft.x - half)),
+        topRight: Radius.circular(
+          math.max(0.0, borderRadius.topRight.x - half),
+        ),
+        bottomLeft: Radius.circular(bl),
+        bottomRight: Radius.circular(br),
+      );
+      canvas.drawRRect(rrect, paint);
+      return;
+    }
+
+    // Native HdyHeaderBar is above FlView and already draws the top edge
+    // highlight; continue the 1px stroke seamlessly along left, bottom, right.
+    final path = Path()
+      ..moveTo(left, 0)
+      ..lineTo(left, bottom - bl);
+    if (bl > 0) {
+      path.arcToPoint(
+        Offset(left + bl, bottom),
+        radius: Radius.circular(bl),
+        clockwise: false,
+      );
+    }
+    path.lineTo(right - br, bottom);
+    if (br > 0) {
+      path.arcToPoint(
+        Offset(right, bottom - br),
+        radius: Radius.circular(br),
+        clockwise: false,
+      );
+    }
+    path.lineTo(right, 0);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_HandyWindowBorderPainter oldDelegate) {
+    return oldDelegate.borderRadius != borderRadius;
   }
 }

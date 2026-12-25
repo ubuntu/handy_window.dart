@@ -40,6 +40,7 @@ void main() {
 
     expect(find.byKey(const Key('content')), findsOneWidget);
     expect(find.byType(ClipRRect), findsNothing);
+    expect(find.byType(CustomPaint), findsNothing);
   });
 
   testWidgets('applies ClipRRect with Clip.antiAlias on native updates', (
@@ -68,6 +69,28 @@ void main() {
         bottomRight: Radius.circular(12),
       ),
     );
+    expect(
+      tester.widget<CustomPaint>(find.byType(CustomPaint)).foregroundPainter,
+      isNotNull,
+    );
+
+    // All four corners rounded (no native header bar).
+    await sendBorderRadiusChanged(
+      tester,
+      viewId: viewId,
+      topLeft: 15,
+      topRight: 15,
+      bottomLeft: 15,
+      bottomRight: 15,
+    );
+    expect(
+      tester.widget<ClipRRect>(find.byType(ClipRRect)).borderRadius,
+      const BorderRadius.all(Radius.circular(15)),
+    );
+    expect(
+      tester.widget<CustomPaint>(find.byType(CustomPaint)).foregroundPainter,
+      isNotNull,
+    );
 
     // Ignores updates for a different viewId.
     await sendBorderRadiusChanged(
@@ -80,15 +103,13 @@ void main() {
     );
     expect(
       tester.widget<ClipRRect>(find.byType(ClipRRect)).borderRadius,
-      const BorderRadius.only(
-        bottomLeft: Radius.circular(12),
-        bottomRight: Radius.circular(12),
-      ),
+      const BorderRadius.all(Radius.circular(15)),
     );
 
-    // Maximized / unrounded -> removes ClipRRect completely.
+    // Maximized / unrounded -> removes ClipRRect and foreground highlight.
     await sendBorderRadiusChanged(tester, viewId: viewId);
     expect(find.byType(ClipRRect), findsNothing);
+    expect(find.byType(CustomPaint), findsNothing);
     expect(find.byKey(const Key('content')), findsOneWidget);
   });
 
