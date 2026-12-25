@@ -20,6 +20,17 @@ dependencies:
   handy_window:
 ```
 
+Wrap your app content with `HandyWindow` (or pass `HandyWindow.builder` to `MaterialApp.builder`) so rounded corners are applied on Wayland with Flutter 3.50+ (`FlViewRendererSubsurface`):
+
+```dart
+import 'package:handy_window/handy_window.dart';
+
+MaterialApp(
+  builder: HandyWindow.builder,
+  home: const MyHomePage(),
+)
+```
+
 Modify the native code to register plugins before showing the Flutter window.
 
 ### For Flutter new versions
