@@ -232,14 +232,14 @@ class _HandyWindowState extends State<HandyWindow> {
 
   @override
   Widget build(BuildContext context) {
-    if (_borderRadius == BorderRadius.zero) {
-      return widget.child;
-    }
+    final isRounded = _borderRadius != BorderRadius.zero;
     return ClipRRect(
       borderRadius: _borderRadius,
-      clipBehavior: Clip.antiAlias,
+      clipBehavior: isRounded ? Clip.antiAlias : Clip.none,
       child: CustomPaint(
-        foregroundPainter: _HandyWindowBorderPainter(_borderRadius),
+        foregroundPainter: isRounded
+            ? _HandyWindowBorderPainter(_borderRadius)
+            : null,
         child: widget.child,
       ),
     );
