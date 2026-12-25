@@ -50,9 +50,8 @@ final class _HandyWindowBorderRadius extends Struct {
   external double bottomRight;
 }
 
-typedef _GetBorderRadiusNative = _HandyWindowBorderRadius Function(
-  Int64 viewId,
-);
+typedef _GetBorderRadiusNative =
+    _HandyWindowBorderRadius Function(Int64 viewId);
 typedef _GetBorderRadiusDart = _HandyWindowBorderRadius Function(int viewId);
 
 class _HandyWindowBinding {
@@ -68,8 +67,10 @@ class _HandyWindowBinding {
       _ffiLookedUp = true;
       try {
         final lib = DynamicLibrary.process();
-        _getBorderRadiusFfi = lib.lookupFunction<_GetBorderRadiusNative,
-            _GetBorderRadiusDart>('handy_window_get_border_radius');
+        _getBorderRadiusFfi = lib
+            .lookupFunction<_GetBorderRadiusNative, _GetBorderRadiusDart>(
+              'handy_window_get_border_radius',
+            );
       } on ArgumentError {
         _getBorderRadiusFfi = null;
       }

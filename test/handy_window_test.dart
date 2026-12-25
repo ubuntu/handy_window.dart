@@ -35,9 +35,7 @@ void main() {
 
   testWidgets('bypasses ClipRRect when border radius is zero', (tester) async {
     await tester.pumpWidget(
-      const HandyWindow(
-        child: SizedBox(key: Key('content')),
-      ),
+      const HandyWindow(child: SizedBox(key: Key('content'))),
     );
 
     expect(find.byKey(const Key('content')), findsOneWidget);
@@ -48,9 +46,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      const HandyWindow(
-        child: SizedBox(key: Key('content')),
-      ),
+      const HandyWindow(child: SizedBox(key: Key('content'))),
     );
 
     final viewId = tester.view.viewId;
@@ -99,10 +95,8 @@ void main() {
   testWidgets('HandyWindow.builder wraps child in HandyWindow', (tester) async {
     await tester.pumpWidget(
       Builder(
-        builder: (context) => HandyWindow.builder(
-          context,
-          const SizedBox(key: Key('child')),
-        ),
+        builder: (context) =>
+            HandyWindow.builder(context, const SizedBox(key: Key('child'))),
       ),
     );
 
