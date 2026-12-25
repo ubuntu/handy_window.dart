@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-25)
+
+## What's Changed
+* fix: support rounded corners on Wayland subsurface renderer (Flutter 3.50+) by @ogres in https://github.com/ubuntu/handy_window.dart/pull/63
+* feat: paint 1px decoration-overlay highlight border on Wayland subsurface by @ogres in https://github.com/ubuntu/handy_window.dart/pull/65
+
+## New Contributors
+* @ogres made their first contribution in https://github.com/ubuntu/handy_window.dart/pull/63
+
+**Full Changelog**: https://github.com/ubuntu/handy_window.dart/compare/v0.4.2...v0.5.0
+
 ## 0.4.2 (2026-02-26)
 
 ## What's Changed
