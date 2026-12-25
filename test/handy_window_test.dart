@@ -33,13 +33,22 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('bypasses ClipRRect when border radius is zero', (tester) async {
+  testWidgets('disables clipping and highlight when border radius is zero', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const HandyWindow(child: SizedBox(key: Key('content'))),
     );
 
     expect(find.byKey(const Key('content')), findsOneWidget);
-    expect(find.byType(ClipRRect), findsNothing);
+    expect(
+      tester.widget<ClipRRect>(find.byType(ClipRRect)).clipBehavior,
+      Clip.none,
+    );
+    expect(
+      tester.widget<CustomPaint>(find.byType(CustomPaint)).foregroundPainter,
+      isNull,
+    );
   });
 
   testWidgets('applies ClipRRect with Clip.antiAlias on native updates', (
@@ -68,6 +77,28 @@ void main() {
         bottomRight: Radius.circular(12),
       ),
     );
+    expect(
+      tester.widget<CustomPaint>(find.byType(CustomPaint)).foregroundPainter,
+      isNotNull,
+    );
+
+    // All four corners rounded (no native header bar).
+    await sendBorderRadiusChanged(
+      tester,
+      viewId: viewId,
+      topLeft: 15,
+      topRight: 15,
+      bottomLeft: 15,
+      bottomRight: 15,
+    );
+    expect(
+      tester.widget<ClipRRect>(find.byType(ClipRRect)).borderRadius,
+      const BorderRadius.all(Radius.circular(15)),
+    );
+    expect(
+      tester.widget<CustomPaint>(find.byType(CustomPaint)).foregroundPainter,
+      isNotNull,
+    );
 
     // Ignores updates for a different viewId.
     await sendBorderRadiusChanged(
@@ -80,17 +111,51 @@ void main() {
     );
     expect(
       tester.widget<ClipRRect>(find.byType(ClipRRect)).borderRadius,
-      const BorderRadius.only(
-        bottomLeft: Radius.circular(12),
-        bottomRight: Radius.circular(12),
-      ),
+      const BorderRadius.all(Radius.circular(15)),
     );
 
-    // Maximized / unrounded -> removes ClipRRect completely.
+    // Maximized / unrounded -> disables clipping and foreground highlight.
     await sendBorderRadiusChanged(tester, viewId: viewId);
-    expect(find.byType(ClipRRect), findsNothing);
+    expect(
+      tester.widget<ClipRRect>(find.byType(ClipRRect)).clipBehavior,
+      Clip.none,
+    );
+    expect(
+      tester.widget<CustomPaint>(find.byType(CustomPaint)).foregroundPainter,
+      isNull,
+    );
     expect(find.byKey(const Key('content')), findsOneWidget);
   });
+
+  testWidgets(
+    'preserves child State across rounded and unrounded transitions',
+    (tester) async {
+      var initCount = 0;
+
+      await tester.pumpWidget(
+        HandyWindow(child: _StatefulChild(onInitState: () => initCount++)),
+      );
+      expect(initCount, 1);
+
+      final viewId = tester.view.viewId;
+
+      await sendBorderRadiusChanged(
+        tester,
+        viewId: viewId,
+        bottomLeft: 15,
+        bottomRight: 15,
+      );
+      await sendBorderRadiusChanged(tester, viewId: viewId); // maximized
+      await sendBorderRadiusChanged(
+        tester,
+        viewId: viewId,
+        bottomLeft: 15,
+        bottomRight: 15,
+      ); // unmaximized
+
+      expect(initCount, 1);
+    },
+  );
 
   testWidgets('HandyWindow.builder wraps child in HandyWindow', (tester) async {
     await tester.pumpWidget(
@@ -103,4 +168,24 @@ void main() {
     expect(find.byType(HandyWindow), findsOneWidget);
     expect(find.byKey(const Key('child')), findsOneWidget);
   });
+}
+
+class _StatefulChild extends StatefulWidget {
+  const _StatefulChild({required this.onInitState});
+
+  final VoidCallback onInitState;
+
+  @override
+  State<_StatefulChild> createState() => _StatefulChildState();
+}
+
+class _StatefulChildState extends State<_StatefulChild> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInitState();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
 }

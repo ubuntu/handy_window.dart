@@ -31,7 +31,8 @@
 /// register plugins before showing the Flutter view. See README.md for details.
 library;
 
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -231,13 +232,71 @@ class _HandyWindowState extends State<HandyWindow> {
 
   @override
   Widget build(BuildContext context) {
-    if (_borderRadius == BorderRadius.zero) {
-      return widget.child;
-    }
+    final isRounded = _borderRadius != BorderRadius.zero;
     return ClipRRect(
       borderRadius: _borderRadius,
-      clipBehavior: Clip.antiAlias,
-      child: widget.child,
+      clipBehavior: isRounded ? Clip.antiAlias : Clip.none,
+      child: CustomPaint(
+        foregroundPainter: isRounded
+            ? _HandyWindowBorderPainter(_borderRadius)
+            : null,
+        child: widget.child,
+      ),
     );
+  }
+}
+
+/// Paints the 1px inset highlight border matching GTK's `decoration-overlay`
+/// (`inset 0 0 0 1px rgba(255, 255, 255, 0.07)` in `handy-window*.css`) on top
+/// of Flutter content inside the rounded clip.
+class _HandyWindowBorderPainter extends CustomPainter {
+  const _HandyWindowBorderPainter(this.borderRadius);
+
+  static const Color _highlightColor = Color.fromRGBO(255, 255, 255, 0.07);
+
+  static final Paint _paint = Paint()
+    ..color = _highlightColor
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.0;
+
+  final BorderRadius borderRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 1.0 || size.height < 1.0) {
+      return;
+    }
+
+    const half = 0.5;
+    final hasTopCorners =
+        borderRadius.topLeft.x > 0 || borderRadius.topRight.x > 0;
+
+    // When a native HdyHeaderBar is above FlView (no top corners), extend the
+    // RRect 1px above y = 0 so the top stroke is clipped out by the enclosing
+    // ClipRRect while still using drawRRect (Impeller's analytic RRect SDF).
+    final rrect = RRect.fromLTRBAndCorners(
+      half,
+      hasTopCorners ? half : -1.0,
+      size.width - half,
+      size.height - half,
+      topLeft: hasTopCorners
+          ? Radius.circular(math.max(0.0, borderRadius.topLeft.x - half))
+          : Radius.zero,
+      topRight: hasTopCorners
+          ? Radius.circular(math.max(0.0, borderRadius.topRight.x - half))
+          : Radius.zero,
+      bottomLeft: Radius.circular(
+        math.max(0.0, borderRadius.bottomLeft.x - half),
+      ),
+      bottomRight: Radius.circular(
+        math.max(0.0, borderRadius.bottomRight.x - half),
+      ),
+    );
+    canvas.drawRRect(rrect, _paint);
+  }
+
+  @override
+  bool shouldRepaint(_HandyWindowBorderPainter oldDelegate) {
+    return oldDelegate.borderRadius != borderRadius;
   }
 }
