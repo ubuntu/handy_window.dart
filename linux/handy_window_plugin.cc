@@ -170,11 +170,19 @@ static gboolean use_csd(GtkWidget* window) {
     return false;
   }
 
-  // disable if GTK_CSD != 1
+  // An explicit GTK_CSD takes precedence over the compositor's preference.
   const gchar* gtk_csd = g_getenv("GTK_CSD");
-  if (gtk_csd != nullptr && g_strcmp0(gtk_csd, "1") != 0) {
+  if (gtk_csd != nullptr) {
+    return g_strcmp0(gtk_csd, "1") == 0;
+  }
+
+#ifdef GDK_WINDOWING_WAYLAND
+  GdkDisplay* display = gdk_screen_get_display(screen);
+  if (GDK_IS_WAYLAND_DISPLAY(display) &&
+      gdk_wayland_display_prefers_ssd(display)) {
     return false;
   }
+#endif
 
   return true;
 }
@@ -478,7 +486,6 @@ static void setup_handy_window(FlView* view, FlPluginRegistrar* registrar) {
     header_bar = hdy_header_bar_new();
     hdy_header_bar_set_title(HDY_HEADER_BAR(header_bar), title);
     hdy_header_bar_set_show_close_button(HDY_HEADER_BAR(header_bar), TRUE);
-    gtk_window_set_title(GTK_WINDOW(window), nullptr);
   }
   if (header_bar != nullptr) {
     g_signal_connect(G_OBJECT(window), "notify::title",
