@@ -33,6 +33,10 @@ MaterialApp(
 
 Modify the native code to register plugins before showing the Flutter window.
 
+On Wayland, use `gtk_window_set_title()` without setting a custom title bar so
+the plugin can respect the compositor's preference for server-side decorations.
+Set `GTK_CSD=1` to request a client-side header bar explicitly.
+
 ### For Flutter new versions
 
 In `linux/runner/my_application.cc`, move `fl_register_plugins` before `gtk_widget_show(GTK_WIDGET(view))`:
